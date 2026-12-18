@@ -5,7 +5,10 @@ const PROTECTED = ["/dashboard", "/members", "/follow-ups", "/team", "/reports",
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const hasSession = request.cookies.has("mms_session");
+  // Supabase SSR stores the session in chunked `sb-<ref>-auth-token[.n]` cookies
+  const hasSession = request.cookies
+    .getAll()
+    .some((c) => c.name.includes("auth-token"));
   const isProtected = PROTECTED.some((p) => pathname === p || pathname.startsWith(p + "/"));
 
   if (isProtected && !hasSession) {

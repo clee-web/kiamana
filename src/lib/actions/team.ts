@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "../db";
 import { getCurrentUser, requirePermission } from "../auth";
 import { auditLog } from "../audit";
-import { hashPassword } from "../auth";
+import { createAdminClient } from "../supabase/admin";
 import { userInputSchema } from "../validation";
 import type { ActionResult } from "./auth";
 
@@ -20,11 +20,24 @@ export async function createUser(input: unknown): Promise<ActionResult> {
   const exists = await prisma.user.findUnique({ where: { email } });
   if (exists) return { ok: false, error: "A user with this email already exists" };
 
+  // Create the Supabase Auth account first
+  const admin = createAdminClient();
+  const { data: authData, error: authError } = await admin.auth.admin.createUser({
+    email,
+    password: d.password,
+    email_confirm: true,
+    user_metadata: { name: d.name },
+  });
+  if (authError || !authData.user) {
+    return { ok: false, error: authError?.message ?? "Could not create auth account" };
+  }
+
   const user = await prisma.user.create({
     data: {
+      authUserId: authData.user.id,
       name: d.name,
       email,
-      passwordHash: await hashPassword(d.password),
+      passwordHash: null,
       role: d.role,
     },
   });
@@ -65,12 +78,23 @@ export async function updateUser(
       ...(patch.name && { name: patch.name }),
       ...(patch.role && { role: patch.role as never }),
       ...(patch.isActive !== undefined && { isActive: patch.isActive }),
-      ...(patch.password && { passwordHash: await hashPassword(patch.password) }),
     },
   });
-  if (patch.isActive === false) {
-    await prisma.session.deleteMany({ where: { userId: id } });
+
+  // Sync password / ban state to Supabase Auth when we have a linked account
+  if (existing.authUserId && (patch.password || patch.isActive !== undefined)) {
+    const admin = createAdminClient();
+    if (patch.password) {
+      await admin.auth.admin.updateUserById(existing.authUserId, { password: patch.password });
+    }
+    if (patch.isActive === false) {
+      await admin.auth.admin.updateUserById(existing.authUserId, { ban_duration: "876000h" });
+    } else if (patch.isActive === true) {
+      await admin.auth.admin.updateUserById(existing.authUserId, { ban_duration: "none" });
+    }
   }
+
+  await prisma.session.deleteMany({ where: { userId: id } });
 
   await auditLog({
     userId: actor?.id,

@@ -15,10 +15,11 @@ reporting, and import/export.
 
 - **Next.js 16** (App Router) + **React 19** + **TypeScript**
 - **Tailwind CSS 4**
-- **Prisma 6** ORM — SQLite by default (`prisma/dev.db`), Postgres supported
-  by changing the datasource provider and `DATABASE_URL`
-- **Auth**: bcrypt password hashing, JWT (jose) session cookies backed by
-  DB-stored sessions (revocable), role-based access control
+- **Prisma 6** ORM — PostgreSQL via Supabase (`DATABASE_URL` pooler URI)
+- **Auth**: Supabase Auth (email/password, SSR cookie sessions) for staff
+  sign-in; roles/permissions stay in the app `User` table, linked by
+  `User.authUserId`. Team management uses the Supabase Admin API
+  (`SUPABASE_SERVICE_ROLE_KEY`, server-only)
 - **Charts**: Recharts · **Reports**: CSV / Excel (SheetJS) / PDF (jsPDF)
 - **Validation**: Zod · **Import parsing**: PapaParse + SheetJS
 
@@ -77,7 +78,8 @@ Permission matrix: `src/lib/permissions.ts`.
 
 Schema: `prisma/schema.prisma`
 
-- `User` / `Session` — staff accounts & revocable sessions
+- `User` — staff profiles & roles (`authUserId` links to Supabase Auth;
+  `Session` is legacy, no longer used)
 - `Member` — membership records (soft-delete via `deletedAt`, consent fields,
   `source` channel, `recordStatus` workflow state)
 - `FollowUp` — administrative follow-up cases assigned to staff
@@ -86,20 +88,34 @@ Schema: `prisma/schema.prisma`
 
 Migrations: `npx prisma db push` (dev) or `prisma migrate` for production.
 
-### Switching to PostgreSQL / Supabase
+### Database
 
-1. Change `provider = "sqlite"` → `"postgresql"` in `schema.prisma`.
-2. Set `DATABASE_URL` to your Postgres connection string.
-3. `npx prisma db push` then `npm run db:seed`.
+Already configured for Supabase Postgres — set `DATABASE_URL` to the
+**Session pooler** URI (Project Settings → Database → Connection string):
 
-Row-level security policies should be added when deploying to Supabase —
-the app currently enforces authorization in server actions and route handlers.
+```
+postgresql://postgres.<ref>:<password>@aws-<n>-<region>.pooler.supabase.com:5432/postgres
+```
+
+Then `npx prisma db push` and `npm run db:seed`.
+
+### Supabase Auth
+
+Staff sign-in is handled by Supabase Auth. Required env vars:
+
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY` — **server-only**, used by team management and
+  the seed/migration scripts to create auth accounts. Never expose it to the
+  client or commit it.
+
+`scripts/migrate-auth.ts` backfills auth accounts for profiles created before
+Supabase Auth was enabled (all get the temporary password `ChangeMe123!`).
 
 ## Security notes
 
-- Passwords hashed with bcrypt (cost 12); sessions are random 256-bit tokens
-  stored as SHA-256 hashes — the raw token never touches the DB.
-- Session cookies: `httpOnly`, `sameSite=lax`, `secure` in production.
+- Passwords are managed by Supabase Auth (hosted hashing, email confirm,
+  ban support); sessions are Supabase SSR cookies — httpOnly, refreshable,
+  revocable via sign-out or admin ban.
 - All mutations are server actions that re-check permissions and write
   `AuditLog` entries (logins, creates, edits, deletes, exports, imports,
   settings changes, user management).
@@ -129,7 +145,8 @@ src/
     login/  register/ public pages
   components/         shared UI (status badge)
   lib/
-    auth.ts           sessions, JWT, requireUser/requirePermission
+    auth.ts           Supabase session → profile lookup, requireUser/requirePermission
+    supabase/         SSR client (server.ts), browser client, admin client
     permissions.ts    role → permission matrix
     actions/          server actions (auth, members, followups, team, settings, import)
     db.ts  audit.ts  settings.ts  validation.ts  geo.ts  export-data.ts

@@ -2,10 +2,10 @@
 
 ## Authentication & sessions
 
-- Passwords are hashed with bcrypt (cost 12). Plaintext passwords are never stored or logged.
-- Sessions use a random 256-bit token; only its SHA-256 hash is stored in the `Session` table. The JWT cookie carries the hash reference, so sessions can be revoked server-side (e.g. on deactivation).
-- Cookies are `httpOnly`, `sameSite=lax`, `secure` in production, 7-day expiry.
-- Set `SESSION_SECRET` to a long random value in production; the app refuses to start auth without it.
+- Staff authentication is delegated to **Supabase Auth** (email + password). Passwords are hashed by Supabase; plaintext is never stored or logged by this app.
+- Sessions are Supabase SSR auth cookies (`sb-*-auth-token`, chunked), `httpOnly`, refreshable, and revocable via sign-out.
+- Deactivating a staff account bans the Supabase Auth user (`ban_duration`) and blocks the profile via `User.isActive`; team password resets use the Admin API (`updateUserById`).
+- `SUPABASE_SERVICE_ROLE_KEY` is server-only (`src/lib/supabase/admin.ts`) — never import it into client components.
 
 ## Authorization
 
@@ -29,6 +29,6 @@
 
 - Terminate TLS at the host (Vercel does this automatically).
 - Back up the database regularly; Prisma supports `pg_dump` (Postgres) or file copy (SQLite).
-- Rotate `SESSION_SECRET` periodically (invalidates all sessions).
+- Rotate the Supabase service role key and database password periodically if exposure is suspected.
 - Review `/audit` for anomalous exports or failed logins.
 - When migrating to Supabase/Postgres, add Row Level Security policies as defense-in-depth; the app enforces authz in the service layer regardless.
