@@ -1,0 +1,140 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  TEAM_MANAGER
+  REGISTRATION_OFFICER
+}
+
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RecordStatus {
+  COMPLETE
+  INCOMPLETE
+  PENDING_VERIFICATION
+  CORRECTION_REQUESTED
+  DELETION_REQUESTED
+}
+
+enum FollowUpType {
+  INCOMPLETE_RECORD
+  CORRECTION
+  VERIFICATION
+  DELETION
+}
+
+enum FollowUpStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         Role
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions     Session[]
+  members      Member[]   @relation("RegisteredBy")
+  followUps    FollowUp[] @relation("AssignedTo")
+  auditLogs    AuditLog[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  ip        String?
+  userAgent String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Member {
+  id              String       @id @default(cuid())
+  fullName        String
+  phone           String
+  idNumber        String?      // sensitive; collected only where legally necessary
+  county          String
+  constituency    String
+  ward            String
+  pollingStation  String?      // IEBC polling station / registration centre within the ward
+  status          MemberStatus @default(ACTIVE)
+  recordStatus    RecordStatus @default(COMPLETE)
+  consentGiven    Boolean      @default(false)
+  consentAt       DateTime?
+  consentText     String?
+  source          String       @default("SELF") // SELF | REFERRAL | ADMIN | IMPORT
+  registeredAt    DateTime     @default(now())
+  registeredById  String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  deletedAt       DateTime?    // soft delete for data-retention compliance
+
+  registeredBy User?       @relation("RegisteredBy", fields: [registeredById], references: [id])
+  followUps    FollowUp[]
+
+  @@index([phone])
+  @@index([idNumber])
+  @@index([county, constituency, ward])
+  @@index([recordStatus])
+  @@index([registeredAt])
+}
+
+model FollowUp {
+  id          String         @id @default(cuid())
+  memberId    String
+  type        FollowUpType
+  status      FollowUpStatus @default(OPEN)
+  notes       String?
+  assignedToId String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  resolvedAt  DateTime?
+
+  member    Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  assignedTo User? @relation("AssignedTo", fields: [assignedToId], references: [id])
+
+  @@index([status])
+  @@index([assignedToId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  details   String?  // JSON string
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     String   // JSON string
+  updatedAt DateTime @updatedAt
+}
